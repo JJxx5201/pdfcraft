@@ -104,26 +104,32 @@ pub(super) fn draw_laid_shaped(
     Ok(())
 }
 
-/// Wrap each paragraph using advances from the face that will actually draw it.
+/// Wrap each paragraph using advances from the face that will actually draw it. A row ends at a
+/// space, or inside a word where [`crate::linebreak`] lets it (Chinese, Japanese, Thai).
 fn wrap_measured(t: &AddedText, measure: impl Fn(&str) -> Result<f64, EditError>) -> Result<Vec<(String, usize)>, EditError> {
     let width = (t.rect[2] - t.rect[0]).abs().max(t.size);
     let space = if t.text.contains(' ') { measure(" ")? } else { 0.0 };
     let mut out = Vec::new();
     for (paragraph, text) in t.text.split('\n').enumerate() {
-        let mut words = text.split(' ');
-        let mut line = words.next().unwrap_or_default().to_string();
-        let mut line_width = measure(&line)?;
-        for word in words {
-            let word_width = measure(word)?;
-            if !line.is_empty() && line_width + space + word_width > width {
-                out.push((std::mem::take(&mut line), paragraph));
-                line_width = 0.0;
-            } else {
-                line.push(' ');
-                line_width += space;
+        let mut line = String::new();
+        let mut line_width = 0.0;
+        for (i, word) in text.split(' ').enumerate() {
+            // Two spaces in a row leave an empty word: one empty piece, which still takes its space.
+            let pieces = if word.is_empty() { vec![""] } else { crate::linebreak::pieces(word) };
+            for (j, piece) in pieces.into_iter().enumerate() {
+                // Only a word's first piece follows a space; later pieces join with nothing.
+                let gap = (i > 0 && j == 0).then_some(space);
+                let piece_width = measure(piece)?;
+                if !line.is_empty() && line_width + gap.unwrap_or(0.0) + piece_width > width {
+                    out.push((std::mem::take(&mut line), paragraph));
+                    line_width = 0.0;
+                } else if let Some(gap) = gap {
+                    line.push(' ');
+                    line_width += gap;
+                }
+                line.push_str(piece);
+                line_width += piece_width;
             }
-            line.push_str(word);
-            line_width += word_width;
         }
         out.push((line, paragraph));
     }
@@ -452,4 +458,35 @@ pub(crate) fn thai_glyph_resources(
             Ok((name.clone(), vec![code]))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::*;
+
+    /// `text` wrapped `width` wide, every character (a space too) 10 points.
+    fn wrap(text: &str, width: f64) -> Vec<String> {
+        let t = AddedText { rect: [0.0, 0.0, width, 20.0], size: 10.0, text: text.into(), ..Default::default() };
+        wrap_measured(&t, |s| Ok(s.chars().count() as f64 * 10.0)).unwrap().into_iter().map(|(line, _)| line).collect()
+    }
+
+    #[test]
+    fn chinese_without_spaces_wraps_between_characters() {
+        assert_eq!(wrap("趙子文台北市龍江路", 40.0), ["趙子文台", "北市龍江", "路"]);
+    }
+
+    #[test]
+    fn chinese_punctuation_stays_off_the_start_of_a_line() {
+        assert_eq!(wrap("你好嗎，我很好", 30.0), ["你好", "嗎，我", "很好"]);
+    }
+
+    #[test]
+    fn chinese_after_a_space_joins_the_line_before_it() {
+        assert_eq!(wrap("Hi 你好世界", 50.0), ["Hi 你好", "世界"]);
+    }
+
+    #[test]
+    fn latin_still_wraps_only_at_spaces() {
+        assert_eq!(wrap("hello world  again", 60.0), ["hello", "world ", "again"]);
+    }
 }

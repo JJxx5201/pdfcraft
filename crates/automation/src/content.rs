@@ -56,13 +56,25 @@ fn style(a: &Args, t: &mut AddedText) -> Result<()> {
     if let Some(s) = a.opt_num("size")? {
         t.size = s;
     }
+    let resource = a.opt_str("font_resource")?;
     if let Some(f) = a.opt_str("font")? {
+        if resource.is_some() {
+            return Err(bad("give font (a standard family) or font_resource (a face from text_font_import or text_fonts), not both"));
+        }
         t.family = match f.to_ascii_lowercase().as_str() {
             "helvetica" | "sans" | "arial" => FontFamily::Helvetica,
             "times" | "serif" => FontFamily::Times,
             "courier" | "mono" | "monospace" => FontFamily::Courier,
             other => return Err(bad(format!("unknown font {other:?} (helvetica, times, courier)"))),
         };
+        // A standard family replaces a loaded face.
+        t.font_resource = None;
+    }
+    if let Some(r) = resource {
+        t.font_resource = Some(r.to_owned());
+        // As in Format text, a face is drawn as it is; bold and italic below may still set them.
+        t.bold = false;
+        t.italic = false;
     }
     if let Some(b) = a.opt_bool("bold")? {
         t.bold = b;
@@ -149,6 +161,9 @@ impl Automation {
                         v["bold"] = json!(t.bold);
                         v["italic"] = json!(t.italic);
                         v["char_spacing"] = json!(t.char_spacing);
+                        if let Some(r) = &t.font_resource {
+                            v["font_resource"] = json!(r);
+                        }
                         // Text painted in a print colour space says so; RGB text has neither.
                         match t.painted_ink() {
                             Some(TextInk::Gray(g)) => v["gray"] = json!(g),
@@ -236,8 +251,11 @@ impl Automation {
                 if a.get("text").is_some() {
                     return Err(bad("images have no text"));
                 }
-                if ["font", "size", "bold", "italic", "color", "gray", "cmyk", "align", "aligns", "char_spacing"].iter().any(|k| a.get(k).is_some()) {
-                    return Err(bad("font, size, bold, italic, color, gray, cmyk, align, aligns and char_spacing apply to text"));
+                if ["font", "font_resource", "size", "bold", "italic", "color", "gray", "cmyk", "align", "aligns", "char_spacing"]
+                    .iter()
+                    .any(|k| a.get(k).is_some())
+                {
+                    return Err(bad("font, font_resource, size, bold, italic, color, gray, cmyk, align, aligns and char_spacing apply to text"));
                 }
                 if let Some(deg) = a.opt_int("rotate")? {
                     if deg.rem_euclid(90) != 0 {

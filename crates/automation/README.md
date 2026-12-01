@@ -31,6 +31,14 @@ DeviceRGB), `gray` (0 black to 1 white, DeviceGray `g`) and `cmyk` (`[c, m, y, k
 DeviceCMYK `k`), so text added to a print file can be 100 K black. `content_list` reports `gray` or
 `cmyk` for such text.
 
+`page_add_text` and `content_update` take `font_resource` instead of `font`: a font resource on
+that page (the one `text_font_import` returns, or a `text_fonts` entry that is neither
+`preview_only` nor `builtin:`), so added text can be in any script the face covers, such as Chinese
+or Japanese. Giving both is refused. Picking a face drops bold and italic, as Format text does, and
+`font` on `content_update` goes back to a standard family. Such text wraps at spaces and between
+Chinese and Japanese characters, never starting a row with closing punctuation. `content_list`
+reports `font_resource`.
+
 `Content` is `Json(Value)` or `Png { data, width, height }`. Errors are `UnknownTool`, `InvalidArgs` (the call didn't match the schema) or `Failed` (a readable message for the agent).
 
 ## Conventions

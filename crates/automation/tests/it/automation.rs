@@ -873,6 +873,35 @@ fn explicit_font_and_disjoint_ranges_save_reopen_through_tools() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Added text drawn with a face loaded by text_font_import takes any script that face covers, not
+/// only what the standard fonts draw; content_list reports the face and content_update keeps it
+/// until a standard font is picked.
+#[test]
+fn added_text_takes_an_imported_font_resource() {
+    let dir = workdir("added-font-resource");
+    std::fs::write(dir.join("inter.ttf"), include_bytes!("../../../../assets/fonts/Inter-Regular.ttf")).unwrap();
+    let mut a = auto(&dir);
+    let id = ok(&mut a, "doc_open", json!({"path":"a.pdf"}))["doc"].as_u64().unwrap();
+    assert!(a.call("page_add_text", &json!({"doc":id,"page":1,"at":[72,72],"text":"γραφή"})).is_err());
+    let resource = ok(&mut a, "text_font_import", json!({"doc":id,"page":1,"path":"inter.ttf"}))["resource"].as_str().unwrap().to_owned();
+    assert!(a.call("page_add_text", &json!({"doc":id,"page":1,"at":[72,72],"text":"γραφή","font":"times","font_resource":resource})).is_err());
+    assert!(a.call("page_add_text", &json!({"doc":id,"page":1,"at":[72,72],"text":"γραφή","font_resource":"PCNoSuchFont"})).is_err());
+    ok(&mut a, "page_add_text", json!({"doc":id,"page":1,"at":[72,72],"text":"γραφή","font_resource":resource}));
+    assert_eq!(ok(&mut a, "content_list", json!({"doc":id}))["items"][0]["font_resource"], resource.as_str());
+    ok(&mut a, "content_update", json!({"doc":id,"page":1,"index":1,"text":"ΩЖ γραφή"}));
+    ok(&mut a, "doc_save", json!({"doc":id,"path":"added.pdf"}));
+    let reopened = ok(&mut a, "doc_open", json!({"path":"added.pdf"}))["doc"].as_u64().unwrap();
+    assert!(page_text(&mut a, reopened)[0].contains("ΩЖ γραφή"));
+    ok(&mut a, "content_update", json!({"doc":id,"page":1,"index":1,"text":"Plain","font":"times"}));
+    assert!(ok(&mut a, "content_list", json!({"doc":id}))["items"][0].get("font_resource").is_none());
+    // As in Format text, picking a face draws it as it is: bold and italic are dropped.
+    ok(&mut a, "page_add_text", json!({"doc":id,"page":1,"at":[72,144],"text":"Bold","bold":true,"italic":true}));
+    ok(&mut a, "content_update", json!({"doc":id,"page":1,"index":2,"font_resource":resource}));
+    let restyled = &ok(&mut a, "content_list", json!({"doc":id}))["items"][1];
+    assert_eq!((restyled["bold"].as_bool(), restyled["italic"].as_bool()), (Some(false), Some(false)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn added_arabic_text_keeps_copy_search_and_editor_order_after_retyping_and_reopen() {
     if pdfcraft_fonts::document_arabic_font().is_none() {
