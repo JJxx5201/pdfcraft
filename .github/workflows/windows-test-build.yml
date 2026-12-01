@@ -1,0 +1,55 @@
+# Fork only, not for upstream: unsigned Windows x64 pdfcraft.exe and pdfcraft-cli.exe of the pushed
+# win-build commit (a feature branch plus this file), for trying it by hand. Same inputs as the
+# release build (craft-fonts, craft-i18n, static CRT), without packaging, OCR models or signing.
+name: Windows test build
+
+on:
+  push:
+    branches: [win-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+      CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pdfcraft
+          persist-credentials: false
+      - name: Read the craft-i18n pin
+        id: pin
+        shell: bash
+        run: echo "rev=$(tr -d '[:space:]' < pdfcraft/craft-i18n.rev)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-i18n
+          ref: ${{ steps.pin.outputs.rev }}
+          path: craft-i18n
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: pdfcraft
+      - name: Build
+        working-directory: pdfcraft
+        run: cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdfcraft-windows-x64-${{ github.run_number }}
+          path: |
+            pdfcraft/target/x86_64-pc-windows-msvc/release/pdfcraft.exe
+            pdfcraft/target/x86_64-pc-windows-msvc/release/pdfcraft-cli.exe
+          if-no-files-found: error
